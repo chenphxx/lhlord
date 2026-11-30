@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import Card, CardRelation
+from app.auth import hash_password, sync_admin_account, verify_password
+from app.models import AdminAccount, Card, CardRelation
 from app.seed import seed_database
 
 
@@ -381,6 +382,68 @@ def test_seed_is_idempotent(
     )
     assert card_count == 3
     assert relation_count == 2
+
+
+def test_login_and_protected_routes(
+    unauthenticated_client: TestClient
+) -> None:
+    """
+    @brief Verify public and protected authentication behavior
+    """
+
+    assert unauthenticated_client.get("/api/health").status_code == 200
+    assert unauthenticated_client.get("/api/catalog").status_code == 401
+
+    wrong_login = unauthenticated_client.post(
+        "/api/auth/login",
+        json={
+            "username": "admin",
+            "password": "wrong-password"
+        }
+    )
+    assert wrong_login.status_code == 401
+
+    login_response = unauthenticated_client.post(
+        "/api/auth/login",
+        json={
+            "username": "admin",
+            "password": "77777777"
+        }
+    )
+    assert login_response.status_code == 200
+    payload = login_response.json()
+    headers = {
+        "Authorization": f"Bearer {payload['access_token']}"
+    }
+    catalog_response = unauthenticated_client.get(
+        "/api/catalog",
+        headers=headers
+    )
+    assert catalog_response.status_code == 200
+
+    me_response = unauthenticated_client.get(
+        "/api/auth/me",
+        headers=headers
+    )
+    assert me_response.status_code == 200
+    assert me_response.json()["username"] == "admin"
+
+
+def test_startup_sync_restores_configured_password(
+    database: Session
+) -> None:
+    """
+    @brief Verify environment credentials update the persisted administrator
+    """
+
+    admin = database.get(AdminAccount, 1)
+    assert admin is not None
+    admin.password_hash = hash_password("old-password")
+    database.commit()
+
+    synced = sync_admin_account(database)
+    assert synced.username == "admin"
+    assert verify_password("77777777", synced.password_hash)
 
 
 def test_export_and_import_archive_round_trip(

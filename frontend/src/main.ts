@@ -1,14 +1,18 @@
 import {
     ApiError,
+    clearAuthToken,
     createCard,
     deleteCard,
     exportCatalog,
     getCardTypeSchema,
     getCards,
     getCatalog,
+    getAuthToken,
     getStats,
     importCatalog,
+    login as loginRequest,
     recordVisit,
+    storeAuthToken,
     updateCard
 } from "./api";
 import type {
@@ -111,6 +115,9 @@ let statsLayer: HTMLDivElement | null = null;
 let statsLoading = false;
 let statsRequestSequence = 0;
 let statsError = "";
+let loginLoading = false;
+let loginError = "";
+let loginUsername = "";
 
 const primaryNavTypeIds = [
     "sect",
@@ -431,6 +438,70 @@ function renderBoot(): void
             </div>
         </main>
     `;
+}
+
+
+function renderLogin(): void
+{
+    app.innerHTML = `
+        <main class="login-screen">
+            <div class="login-paper" aria-hidden="true"></div>
+            <section class="login-panel" aria-labelledby="login-title">
+                <div class="login-brand">
+                    <span class="login-seal">谱</span>
+                    <div>
+                        <p class="eyebrow">LHLORD · ADMINISTRATOR</p>
+                        <h1 id="login-title">万象谱</h1>
+                        <p>管理员登录</p>
+                    </div>
+                </div>
+                <form id="login-form" class="login-form" novalidate>
+                    <label class="form-label">
+                        <span>账号</span>
+                        <input
+                            id="login-username"
+                            type="text"
+                            autocomplete="username"
+                            maxlength="64"
+                            value="${escapeHtml(loginUsername)}"
+                            placeholder="输入管理员账号"
+                            ${loginLoading ? "disabled" : ""}
+                        >
+                    </label>
+                    <label class="form-label">
+                        <span>密码</span>
+                        <input
+                            id="login-password"
+                            type="password"
+                            autocomplete="current-password"
+                            maxlength="256"
+                            placeholder="输入管理员密码"
+                            ${loginLoading ? "disabled" : ""}
+                        >
+                    </label>
+                    ${loginError
+                        ? `<p class="login-error" role="alert">${escapeHtml(loginError)}</p>`
+                        : ""}
+                    <button
+                        class="primary-button login-submit"
+                        type="submit"
+                        ${loginLoading ? "disabled" : ""}
+                    >${loginLoading ? "正在验证……" : "进入万象谱"}</button>
+                </form>
+                <p class="login-footnote">账号由后端 .env 配置，并在服务启动时同步至数据库</p>
+            </section>
+        </main>
+    `;
+
+    window.requestAnimationFrame(
+        () =>
+        {
+            const target = loginUsername
+                ? document.querySelector<HTMLInputElement>("#login-password")
+                : document.querySelector<HTMLInputElement>("#login-username");
+            target?.focus();
+        }
+    );
 }
 
 
@@ -965,6 +1036,15 @@ function renderApp(): void
                             ${dataTransferBusy ? "disabled" : ""}
                         >
                     </div>
+                    <button
+                        class="data-action-button session-button"
+                        type="button"
+                        data-action="logout"
+                        title="退出登录"
+                    >
+                        <span aria-hidden="true">门</span>
+                        <span class="action-label">退出</span>
+                    </button>
                 </div>
             </div>
             <nav class="object-nav" aria-label="对象类型">
@@ -1493,6 +1573,12 @@ async function boot(): Promise<void>
 {
     loadingCards = true;
     loadError = "";
+    loginError = "";
+    if (!getAuthToken())
+    {
+        renderLogin();
+        return;
+    }
     renderBoot();
 
     try
@@ -1511,7 +1597,82 @@ async function boot(): Promise<void>
     }
     catch (error)
     {
+        if (error instanceof ApiError && error.status === 401)
+        {
+            clearAuthToken();
+            renderLogin();
+            return;
+        }
         renderFatal(error);
+    }
+}
+
+
+function handleUnauthorized(
+    message = "登录状态已过期，请重新登录"
+): void
+{
+    clearAuthToken();
+    catalog = null;
+    currentCards = [];
+    currentSchema = null;
+    statsSummary = null;
+    loginError = message;
+    closeEditor();
+    closeStatsPanel();
+    otherMenuOpen = false;
+    renderLogin();
+}
+
+
+async function handleLoginSubmit(event: SubmitEvent): Promise<void>
+{
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || form.id !== "login-form")
+    {
+        return;
+    }
+    event.preventDefault();
+    if (loginLoading)
+    {
+        return;
+    }
+
+    const usernameInput = document.querySelector<HTMLInputElement>(
+        "#login-username"
+    );
+    const passwordInput = document.querySelector<HTMLInputElement>(
+        "#login-password"
+    );
+    const username = usernameInput?.value.trim() ?? "";
+    const password = passwordInput?.value ?? "";
+    loginUsername = username;
+    if (!username || !password)
+    {
+        loginError = "请输入账号和密码";
+        renderLogin();
+        return;
+    }
+
+    loginLoading = true;
+    loginError = "";
+    renderLogin();
+    try
+    {
+        const result = await loginRequest(
+            username,
+            password
+        );
+        storeAuthToken(result.access_token);
+        loginLoading = false;
+        loginError = "";
+        await boot();
+    }
+    catch (error)
+    {
+        loginLoading = false;
+        loginError = errorMessage(error);
+        renderLogin();
     }
 }
 
@@ -4131,6 +4292,11 @@ async function handleAppClick(event: MouseEvent): Promise<void>
         suppressNavClick = false;
         return;
     }
+    if (action === "logout")
+    {
+        handleUnauthorized("");
+        return;
+    }
     if (action === "retry-boot")
     {
         await boot();
@@ -4240,6 +4406,9 @@ async function handleHashChange(): Promise<void>
 app.addEventListener("click", (event) => {
     void handleAppClick(event);
 });
+app.addEventListener("submit", (event) => {
+    void handleLoginSubmit(event as SubmitEvent);
+});
 app.addEventListener("change", handleAppChange);
 app.addEventListener("dragstart", handleNavDragStart);
 app.addEventListener("dragend", handleNavDragEnd);
@@ -4284,6 +4453,9 @@ document.addEventListener("keydown", (event) => {
 });
 window.addEventListener("hashchange", () => {
     void handleHashChange();
+});
+window.addEventListener("lhlord:unauthorized", () => {
+    handleUnauthorized();
 });
 
 void boot();

@@ -16,11 +16,13 @@
 
 - 同类对象共享自定义字段与自定义因缘结构, 新增字段会同步到其他卡片并置空, 支持清空当前值或删除类别结构
 
+- 前台提供管理员登录与退出, 账号由 `backend/.env` 配置并在服务启动时同步至数据库
+
 ## 环境准备
 
 1. 在 PostgreSQL 中创建 `lhlord` 数据库
 2. 在 `backend` 下创建虚拟环境并安装依赖
-3. 将 `backend/.env.example` 复制为 `backend/.env`, 填写 `DATABASE_URL`
+3. 将 `backend/.env.example` 复制为 `backend/.env`, 填写 `DATABASE_URL`、`ADMIN_USERNAME`、`ADMIN_PASSWORD` 与 `AUTH_SECRET_KEY`
 4. 在 `frontend` 下执行 `npm install`
 
 ```powershell

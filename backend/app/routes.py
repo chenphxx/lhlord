@@ -3,7 +3,6 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.analytics import (
@@ -35,20 +34,6 @@ from app.services import (
 
 
 router = APIRouter(prefix="/api")
-
-
-@router.get("/health")
-def health_check(
-    session: Session = Depends(get_db)
-) -> dict[str, str]:
-    """
-    @brief Verify API and database availability
-
-    @return Health status
-    """
-
-    session.execute(select(1))
-    return {"status": "ok"}
 
 
 @router.get("/catalog")

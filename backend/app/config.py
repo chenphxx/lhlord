@@ -21,6 +21,11 @@ class Settings:
 
     database_url: str
     cors_origins: tuple[str, ...]
+    admin_username: str
+    admin_password: str
+    auth_secret_key: str
+    auth_token_ttl_hours: int
+    skip_admin_sync_on_startup: bool
 
 
 def _read_cors_origins() -> tuple[str, ...]:
@@ -46,5 +51,14 @@ settings = Settings(
         "DATABASE_URL",
         "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/lhlord"
     ),
-    cors_origins=_read_cors_origins()
+    cors_origins=_read_cors_origins(),
+    admin_username=os.getenv("ADMIN_USERNAME", "admin").strip(),
+    admin_password=os.getenv("ADMIN_PASSWORD", ""),
+    auth_secret_key=os.getenv("AUTH_SECRET_KEY", ""),
+    auth_token_ttl_hours=int(
+        os.getenv("AUTH_TOKEN_TTL_HOURS", "12")
+    ),
+    skip_admin_sync_on_startup=(
+        os.getenv("SKIP_ADMIN_SYNC_ON_STARTUP", "0") == "1"
+    )
 )

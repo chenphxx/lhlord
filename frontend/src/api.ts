@@ -8,6 +8,10 @@ import type {
 } from "./types";
 
 
+const authTokenStorageKey = "lhlord.auth-token.v1";
+let authTokenFallback: string | null = null;
+
+
 class ApiError extends Error
 {
     status: number;
@@ -21,6 +25,50 @@ class ApiError extends Error
         super(message);
         this.name = "ApiError";
         this.status = status;
+    }
+}
+
+
+export function getAuthToken(): string | null
+{
+    try
+    {
+        return (
+            window.localStorage.getItem(authTokenStorageKey)
+            ?? authTokenFallback
+        );
+    }
+    catch
+    {
+        return authTokenFallback;
+    }
+}
+
+
+export function storeAuthToken(token: string): void
+{
+    authTokenFallback = token;
+    try
+    {
+        window.localStorage.setItem(authTokenStorageKey, token);
+    }
+    catch
+    {
+        // Authentication remains valid for the current page when storage is unavailable.
+    }
+}
+
+
+export function clearAuthToken(): void
+{
+    authTokenFallback = null;
+    try
+    {
+        window.localStorage.removeItem(authTokenStorageKey);
+    }
+    catch
+    {
+        // Nothing else is required when storage is unavailable.
     }
 }
 
@@ -70,7 +118,11 @@ function extractErrorDetail(payload: unknown): string
 }
 
 
-async function throwResponseError(response: Response): Promise<never>
+async function throwResponseError
+(
+    response: Response,
+    notifyUnauthorized = true
+): Promise<never>
 {
     let payload: unknown = null;
     try
@@ -80,6 +132,12 @@ async function throwResponseError(response: Response): Promise<never>
     catch
     {
         payload = null;
+    }
+    if (response.status === 401 && notifyUnauthorized)
+    {
+        window.dispatchEvent(
+            new Event("lhlord:unauthorized")
+        );
     }
     throw new ApiError(
         extractErrorDetail(payload),
@@ -95,6 +153,16 @@ async function request<T>
 ): Promise<T>
 {
     let response: Response;
+    const headers = new Headers(init?.headers);
+    if (!headers.has("Content-Type"))
+    {
+        headers.set("Content-Type", "application/json");
+    }
+    const token = getAuthToken();
+    if (token)
+    {
+        headers.set("Authorization", `Bearer ${token}`);
+    }
     try
     {
         response = await fetch
@@ -102,10 +170,7 @@ async function request<T>
             path,
             {
                 ...init,
-                headers: {
-                    "Content-Type": "application/json",
-                    ...init?.headers
-                }
+                headers
             }
         );
     }
@@ -142,6 +207,60 @@ export interface ArchiveImportResult
 }
 
 
+export interface LoginResult
+{
+    access_token: string;
+    token_type: "bearer";
+    expires_at: string;
+    user: {
+        id: number;
+        username: string;
+    };
+}
+
+
+export async function login
+(
+    username: string,
+    password: string
+): Promise<LoginResult>
+{
+    let response: Response;
+    try
+    {
+        response = await fetch
+        (
+            "/api/auth/login",
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(
+                    {
+                        username,
+                        password
+                    }
+                )
+            }
+        );
+    }
+    catch
+    {
+        throw new ApiError(
+            "无法连接后端服务，请确认 FastAPI 已在 7100 端口运行",
+            0
+        );
+    }
+
+    if (!response.ok)
+    {
+        await throwResponseError(response, false);
+    }
+    return response.json() as Promise<LoginResult>;
+}
+
+
 export async function exportCatalog
 (
     navLayout: {
@@ -153,13 +272,19 @@ export async function exportCatalog
     let response: Response;
     try
     {
+        const token = getAuthToken();
         response = await fetch
         (
             "/api/export",
             {
                 method: "POST",
                 headers: {
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    ...(token
+                        ? {
+                            Authorization: `Bearer ${token}`
+                        }
+                        : {})
                 },
                 body: JSON.stringify({
                     nav_layout: navLayout
@@ -191,13 +316,19 @@ export async function importCatalog
     let response: Response;
     try
     {
+        const token = getAuthToken();
         response = await fetch
         (
             "/api/import",
             {
                 method: "POST",
                 headers: {
-                    "Content-Type": "application/zip"
+                    "Content-Type": "application/zip",
+                    ...(token
+                        ? {
+                            Authorization: `Bearer ${token}`
+                        }
+                        : {})
                 },
                 body: await file.arrayBuffer()
             }

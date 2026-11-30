@@ -326,3 +326,43 @@ class CustomRelationDefinition(Base):
         default=lambda: datetime.now(timezone.utc),
         server_default=func.now()
     )
+
+
+class AdminAccount(Base):
+    """The single administrator account synchronized from environment settings."""
+
+    __tablename__ = "admin_accounts"
+    __table_args__ = (
+        CheckConstraint(
+            "id = 1",
+            name="ck_admin_accounts_single_row"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+        default=1
+    )
+    username: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        unique=True
+    )
+    password_hash: Mapped[str] = mapped_column(
+        String(256),
+        nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        onupdate=lambda: datetime.now(timezone.utc)
+    )
