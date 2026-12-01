@@ -2946,6 +2946,7 @@ button:disabled
 
 .custom-relation-grid .form-label
 {
+    margin-top: 0;
     gap: 5px;
 }
 
