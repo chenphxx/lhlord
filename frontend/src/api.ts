@@ -3,6 +3,7 @@ import type {
     CardTypeSchema,
     CardWritePayload,
     Catalog,
+    GameWorld,
     StatsSummary,
     VisitorStats
 } from "./types";
@@ -198,6 +199,7 @@ async function request<T>
 
 export interface ArchiveImportResult
 {
+    imported_worlds: number;
     imported_cards: number;
     imported_relations: number;
     nav_layout: {
@@ -356,6 +358,34 @@ export async function getCatalog(): Promise<Catalog>
 }
 
 
+export async function getWorlds(): Promise<GameWorld[]>
+{
+    const payload = await request<{ items: GameWorld[] }>(
+        "/api/worlds"
+    );
+    return payload.items;
+}
+
+
+export async function createWorld(
+    name: string
+): Promise<GameWorld>
+{
+    return request<GameWorld>(
+        "/api/worlds",
+        {
+            method: "POST",
+            body: JSON.stringify(
+                {
+                    tier: "small",
+                    name
+                }
+            )
+        }
+    );
+}
+
+
 export async function getStats
 (
     operationLimit = 30
@@ -388,10 +418,13 @@ export async function recordVisit
 }
 
 
-export async function getCards(cardType: string): Promise<Card[]>
+export async function getCards(
+    cardType: string,
+    worldId: string
+): Promise<Card[]>
 {
     const payload = await request<{ items: Card[] }>(
-        `/api/cards?type=${encodeURIComponent(cardType)}`
+        `/api/cards?type=${encodeURIComponent(cardType)}&world_id=${encodeURIComponent(worldId)}`
     );
     return payload.items;
 }
@@ -399,11 +432,12 @@ export async function getCards(cardType: string): Promise<Card[]>
 
 export async function getCardTypeSchema
 (
-    cardType: string
+    cardType: string,
+    worldId: string
 ): Promise<CardTypeSchema>
 {
     return request<CardTypeSchema>(
-        `/api/card-types/${encodeURIComponent(cardType)}/schema`
+        `/api/card-types/${encodeURIComponent(cardType)}/schema?world_id=${encodeURIComponent(worldId)}`
     );
 }
 

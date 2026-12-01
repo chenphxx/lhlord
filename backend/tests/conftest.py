@@ -17,6 +17,7 @@ os.environ["AUTH_SECRET_KEY"] = "test-auth-secret-key-with-at-least-32-character
 from app.auth import AdminIdentity, require_admin, sync_admin_account
 from app.database import Base, get_db
 from app.main import app
+from app.worlds import ensure_default_worlds
 
 
 test_engine = create_engine(
@@ -83,6 +84,8 @@ def reset_database() -> Generator[None, None, None]:
     Base.metadata.create_all(test_engine)
     with TestingSessionLocal() as session:
         sync_admin_account(session)
+        if ensure_default_worlds(session):
+            session.commit()
     yield
 
 

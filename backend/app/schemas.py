@@ -7,6 +7,44 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
+WorldTier = Literal["small", "large", "immortal", "upper"]
+
+
+class WorldCreate(BaseModel):
+    """Payload for creating a new small world."""
+
+    tier: Literal["small"] = "small"
+    name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name")
+    @classmethod
+    def strip_world_name(cls, value: str) -> str:
+        """
+        @brief Trim the world name
+
+        @param value Raw world name
+
+        @return Trimmed world name
+        """
+
+        return value.strip()
+
+
+class WorldOut(BaseModel):
+    """One persistent world."""
+
+    id: UUID
+    tier: WorldTier
+    name: str
+    created_at: datetime
+
+
+class WorldsResponse(BaseModel):
+    """All available worlds."""
+
+    items: list[WorldOut]
+
+
 class CustomField(BaseModel):
     """An ordered, user-defined text field."""
 
@@ -100,6 +138,7 @@ class RelationInput(BaseModel):
 class CardCreate(BaseModel):
     """Card creation payload."""
 
+    world_id: UUID | None = None
     card_type: str
     name: str = Field(min_length=1, max_length=80)
     icon: str = Field(min_length=1, max_length=128)
@@ -196,6 +235,7 @@ class CardOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    world_id: UUID
     card_type: str
     name: str
     icon: str

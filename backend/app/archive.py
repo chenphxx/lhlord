@@ -19,10 +19,16 @@ from app.models import (
     CardRelation,
     CustomFieldDefinition,
     CustomRelationDefinition,
+    GameWorld,
     OperationLog,
     VisitEvent
 )
-from app.schemas import CustomField
+from app.schemas import CustomField, WorldTier
+from app.worlds import (
+    DEFAULT_SMALL_WORLD_ID,
+    WORLD_TIER_ORDER,
+    ensure_default_worlds
+)
 
 
 ARCHIVE_FORMAT = "lhlord-card-catalog"
@@ -55,6 +61,24 @@ class ArchiveManifest(BaseModel):
     relation_count: int = Field(ge=0)
 
 
+class ImportWorld(BaseModel):
+    """One world stored in an archive."""
+
+    id: UUID
+    tier: WorldTier
+    name: str = Field(min_length=1, max_length=80)
+    created_at: datetime
+
+
+class WorldsDocument(BaseModel):
+    """World collection stored in an archive."""
+
+    worlds: list[ImportWorld] = Field(
+        default_factory=list,
+        max_length=1000
+    )
+
+
 class ImportRelation(BaseModel):
     """One relationship stored in an archive."""
 
@@ -71,6 +95,7 @@ class ImportCard(BaseModel):
     """One card and its outgoing relationships stored in an archive."""
 
     id: UUID
+    world_id: UUID | None = None
     card_type: str
     name: str = Field(min_length=1, max_length=80)
     icon: str = Field(min_length=1, max_length=128)
@@ -131,6 +156,7 @@ class AnalyticsDocument(BaseModel):
 class SchemaFieldDefinition(BaseModel):
     """One category custom-field definition stored in an archive."""
 
+    world_id: UUID | None = None
     card_type: str = Field(max_length=32)
     key: str = Field(min_length=1, max_length=30)
     position: int = Field(ge=0)
@@ -139,6 +165,7 @@ class SchemaFieldDefinition(BaseModel):
 class SchemaRelationDefinition(BaseModel):
     """One category custom-relationship definition stored in an archive."""
 
+    world_id: UUID | None = None
     card_type: str = Field(max_length=32)
     forward_label: str = Field(min_length=1, max_length=32)
     inverse_label: str = Field(min_length=1, max_length=32)
@@ -163,6 +190,7 @@ class ArchiveImportResult(BaseModel):
 
     imported_cards: int
     imported_relations: int
+    imported_worlds: int = 0
     nav_layout: NavLayoutPayload | None
 
 
@@ -170,6 +198,7 @@ class ParsedArchive(BaseModel):
     """Validated archive content used for database replacement."""
 
     manifest: ArchiveManifest
+    worlds: list[ImportWorld]
     cards: list[ImportCard]
     nav_layout: NavLayoutPayload | None
     analytics: AnalyticsDocument
@@ -214,6 +243,22 @@ def export_archive(
     @return ZIP bytes and download filename
     """
 
+    if ensure_default_worlds(session):
+        session.flush()
+    worlds = session.scalars(
+        select(GameWorld).order_by(
+            GameWorld.created_at.asc(),
+            GameWorld.name.asc()
+        )
+    ).all()
+    worlds = sorted(
+        worlds,
+        key=lambda world: (
+            WORLD_TIER_ORDER.get(world.tier, 99),
+            world.created_at,
+            world.name
+        )
+    )
     cards = session.scalars(
         select(Card)
         .options(
@@ -259,6 +304,7 @@ def export_archive(
         "cards": [
             {
                 "id": str(card.id),
+                "world_id": str(card.world_id),
                 "card_type": card.card_type,
                 "name": card.name,
                 "icon": card.icon,
@@ -313,6 +359,7 @@ def export_archive(
     schemas_document = {
         "custom_fields": [
             {
+                "world_id": str(definition.world_id),
                 "card_type": definition.card_type,
                 "key": definition.field_key,
                 "position": definition.position
@@ -321,12 +368,24 @@ def export_archive(
         ],
         "custom_relations": [
             {
+                "world_id": str(definition.world_id),
                 "card_type": definition.card_type,
                 "forward_label": definition.forward_label,
                 "inverse_label": definition.inverse_label,
                 "position": definition.position
             }
             for definition in relation_definitions
+        ]
+    }
+    worlds_document = {
+        "worlds": [
+            {
+                "id": str(world.id),
+                "tier": world.tier,
+                "name": world.name,
+                "created_at": world.created_at
+            }
+            for world in worlds
         ]
     }
 
@@ -352,6 +411,10 @@ def export_archive(
         archive.writestr(
             "card-schemas.json",
             _json_bytes(schemas_document)
+        )
+        archive.writestr(
+            "worlds.json",
+            _json_bytes(worlds_document)
         )
         if nav_layout is not None:
             archive.writestr(
@@ -428,6 +491,11 @@ def parse_archive(archive_bytes: bytes) -> ParsedArchive:
             cards_document = CardsDocument.model_validate_json(
                 _read_archive_member(archive, "cards.json")
             )
+            worlds_document = WorldsDocument()
+            if "worlds.json" in archive.namelist():
+                worlds_document = WorldsDocument.model_validate_json(
+                    _read_archive_member(archive, "worlds.json")
+                )
             nav_layout = None
             if "ui-settings.json" in archive.namelist():
                 ui_settings = UiSettingsDocument.model_validate_json(
@@ -459,6 +527,7 @@ def parse_archive(archive_bytes: bytes) -> ParsedArchive:
 
     return ParsedArchive(
         manifest=manifest,
+        worlds=worlds_document.worlds,
         cards=cards_document.cards,
         nav_layout=nav_layout,
         analytics=analytics,
@@ -472,6 +541,30 @@ def _validate_archive_cards(parsed: ParsedArchive) -> None:
 
     @return None
     """
+
+    world_ids = {
+        world.id
+        for world in parsed.worlds
+    }
+    world_names: set[tuple[str, str]] = set()
+    if len(world_ids) != len(parsed.worlds):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="压缩包中存在重复的世界 ID"
+        )
+    for world in parsed.worlds:
+        identity = (world.tier, world.name.strip())
+        if identity in world_names:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="压缩包中存在重复的世界名称"
+            )
+        world_names.add(identity)
+        if not world.name.strip():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="压缩包中存在名称为空的世界"
+            )
 
     card_by_id = {
         card.id: card
@@ -493,6 +586,12 @@ def _validate_archive_cards(parsed: ParsedArchive) -> None:
     relation_count = 0
 
     for card in parsed.cards:
+        card_world_id = card.world_id or DEFAULT_SMALL_WORLD_ID
+        if parsed.worlds and card_world_id not in world_ids:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="压缩包中的对象所属世界不存在"
+            )
         entity_type = get_entity_type(card.card_type)
         if entity_type is None:
             raise HTTPException(
@@ -530,6 +629,13 @@ def _validate_archive_cards(parsed: ParsedArchive) -> None:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="压缩包中存在对象关联自身的数据"
+                )
+            if (
+                target.world_id or DEFAULT_SMALL_WORLD_ID
+            ) != card_world_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="压缩包中的关联对象属于不同世界"
                 )
 
             relation_key = relation.preset_key or "custom"
@@ -641,14 +747,24 @@ def _validate_schemas(parsed: ParsedArchive) -> None:
     @return None
     """
 
-    field_keys: set[tuple[str, str]] = set()
+    edge_world_ids = {
+        world.id
+        for world in parsed.worlds
+    }
+    field_keys: set[tuple[UUID, str, str]] = set()
     for field in parsed.schemas.custom_fields:
+        world_id = field.world_id or DEFAULT_SMALL_WORLD_ID
+        if parsed.worlds and world_id not in edge_world_ids:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="压缩包字段定义所属世界不存在"
+            )
         if get_entity_type(field.card_type) is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="压缩包字段定义包含未知对象类型"
             )
-        identity = (field.card_type, field.key)
+        identity = (world_id, field.card_type, field.key)
         if identity in field_keys:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -656,14 +772,21 @@ def _validate_schemas(parsed: ParsedArchive) -> None:
             )
         field_keys.add(identity)
 
-    relation_keys: set[tuple[str, str, str]] = set()
+    relation_keys: set[tuple[UUID, str, str, str]] = set()
     for relation in parsed.schemas.custom_relations:
+        world_id = relation.world_id or DEFAULT_SMALL_WORLD_ID
+        if parsed.worlds and world_id not in edge_world_ids:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="压缩包因缘定义所属世界不存在"
+            )
         if get_entity_type(relation.card_type) is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="压缩包因缘定义包含未知对象类型"
             )
         identity = (
+            world_id,
             relation.card_type,
             relation.forward_label,
             relation.inverse_label
@@ -708,13 +831,29 @@ def import_archive(
         session.execute(delete(Card))
         session.execute(delete(CustomFieldDefinition))
         session.execute(delete(CustomRelationDefinition))
+        session.execute(delete(GameWorld))
         session.execute(delete(VisitEvent))
         session.execute(delete(OperationLog))
         session.flush()
 
+        imported_worlds = [
+            GameWorld(
+                id=world.id,
+                tier=world.tier,
+                name=world.name.strip(),
+                created_at=_as_utc(world.created_at)
+            )
+            for world in parsed.worlds
+        ]
+        session.add_all(imported_worlds)
+        session.flush()
+        if ensure_default_worlds(session):
+            session.flush()
+
         imported_cards = [
             Card(
                 id=card.id,
+                world_id=card.world_id or DEFAULT_SMALL_WORLD_ID,
                 card_type=card.card_type,
                 name=card.name.strip(),
                 icon=card.icon,
@@ -786,6 +925,10 @@ def import_archive(
         session.add_all(
             [
                 CustomFieldDefinition(
+                    world_id=(
+                        field.world_id
+                        or DEFAULT_SMALL_WORLD_ID
+                    ),
                     card_type=field.card_type,
                     field_key=field.key,
                     position=field.position
@@ -796,6 +939,10 @@ def import_archive(
         session.add_all(
             [
                 CustomRelationDefinition(
+                    world_id=(
+                        relation.world_id
+                        or DEFAULT_SMALL_WORLD_ID
+                    ),
                     card_type=relation.card_type,
                     forward_label=relation.forward_label,
                     inverse_label=relation.inverse_label,
@@ -825,5 +972,6 @@ def import_archive(
     return ArchiveImportResult(
         imported_cards=len(imported_cards),
         imported_relations=len(imported_relations),
+        imported_worlds=len(imported_worlds),
         nav_layout=parsed.nav_layout
     )

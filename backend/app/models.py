@@ -18,6 +18,51 @@ type_check = ", ".join(
 )
 
 
+class GameWorld(Base):
+    """A world whose cards and category schemas are isolated from other worlds."""
+
+    __tablename__ = "worlds"
+    __table_args__ = (
+        CheckConstraint(
+            "tier IN ('small', 'large', 'immortal', 'upper')",
+            name="ck_worlds_tier"
+        ),
+        UniqueConstraint(
+            "tier",
+            "name",
+            name="uq_worlds_tier_name"
+        ),
+        Index("ix_worlds_tier_created_at", "tier", "created_at")
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        primary_key=True,
+        default=uuid4
+    )
+    tier: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False
+    )
+    name: Mapped[str] = mapped_column(
+        String(80),
+        nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now()
+    )
+
+    cards: Mapped[list["Card"]] = relationship(
+        "Card",
+        back_populates="world",
+        cascade="all, delete-orphan",
+        passive_deletes=True
+    )
+
+
 class Card(Base):
     """A catalog card representing one game-world object."""
 
@@ -27,13 +72,26 @@ class Card(Base):
             f"card_type IN ({type_check})",
             name="ck_cards_card_type"
         ),
-        Index("ix_cards_card_type_created_at", "card_type", "created_at")
+        Index(
+            "ix_cards_world_type_created_at",
+            "world_id",
+            "card_type",
+            "created_at"
+        )
     )
 
     id: Mapped[UUID] = mapped_column(
         Uuid(as_uuid=True),
         primary_key=True,
         default=uuid4
+    )
+    world_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "worlds.id",
+            ondelete="CASCADE"
+        ),
+        nullable=False
     )
     card_type: Mapped[str] = mapped_column(
         String(32),
@@ -71,6 +129,10 @@ class Card(Base):
         onupdate=lambda: datetime.now(timezone.utc)
     )
 
+    world: Mapped[GameWorld] = relationship(
+        "GameWorld",
+        back_populates="cards"
+    )
     outgoing_relations: Mapped[list["CardRelation"]] = relationship(
         "CardRelation",
         foreign_keys="CardRelation.source_card_id",
@@ -243,12 +305,14 @@ class CustomFieldDefinition(Base):
     __tablename__ = "custom_field_definitions"
     __table_args__ = (
         UniqueConstraint(
+            "world_id",
             "card_type",
             "field_key",
-            name="uq_custom_field_definitions_type_key"
+            name="uq_custom_field_definitions_world_type_key"
         ),
         Index(
-            "ix_custom_field_definitions_type_position",
+            "ix_custom_field_definitions_world_type_position",
+            "world_id",
             "card_type",
             "position"
         )
@@ -258,6 +322,14 @@ class CustomFieldDefinition(Base):
         Uuid(as_uuid=True),
         primary_key=True,
         default=uuid4
+    )
+    world_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "worlds.id",
+            ondelete="CASCADE"
+        ),
+        nullable=False
     )
     card_type: Mapped[str] = mapped_column(
         String(32),
@@ -286,13 +358,15 @@ class CustomRelationDefinition(Base):
     __tablename__ = "custom_relation_definitions"
     __table_args__ = (
         UniqueConstraint(
+            "world_id",
             "card_type",
             "forward_label",
             "inverse_label",
-            name="uq_custom_relation_definitions_type_labels"
+            name="uq_custom_relation_definitions_world_type_labels"
         ),
         Index(
-            "ix_custom_relation_definitions_type_position",
+            "ix_custom_relation_definitions_world_type_position",
+            "world_id",
             "card_type",
             "position"
         )
@@ -302,6 +376,14 @@ class CustomRelationDefinition(Base):
         Uuid(as_uuid=True),
         primary_key=True,
         default=uuid4
+    )
+    world_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey(
+            "worlds.id",
+            ondelete="CASCADE"
+        ),
+        nullable=False
     )
     card_type: Mapped[str] = mapped_column(
         String(32),

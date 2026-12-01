@@ -19,6 +19,7 @@ from app.schemas import (
     CustomFieldDefinitionOut,
     CustomRelationDefinitionOut
 )
+from app.worlds import resolve_world_id
 
 
 @dataclass
@@ -77,6 +78,7 @@ def _field_value(field: dict[str, object]) -> str:
 
 def _field_definitions(
     session: Session,
+    world_id: UUID,
     card_type: str
 ) -> list[CustomFieldDefinition]:
     """
@@ -88,7 +90,10 @@ def _field_definitions(
     return list(
         session.scalars(
             select(CustomFieldDefinition)
-            .where(CustomFieldDefinition.card_type == card_type)
+            .where(
+                CustomFieldDefinition.world_id == world_id,
+                CustomFieldDefinition.card_type == card_type
+            )
             .order_by(CustomFieldDefinition.position.asc())
         ).all()
     )
@@ -96,6 +101,7 @@ def _field_definitions(
 
 def _relation_definitions(
     session: Session,
+    world_id: UUID,
     card_type: str
 ) -> list[CustomRelationDefinition]:
     """
@@ -107,7 +113,10 @@ def _relation_definitions(
     return list(
         session.scalars(
             select(CustomRelationDefinition)
-            .where(CustomRelationDefinition.card_type == card_type)
+            .where(
+                CustomRelationDefinition.world_id == world_id,
+                CustomRelationDefinition.card_type == card_type
+            )
             .order_by(CustomRelationDefinition.position.asc())
         ).all()
     )
@@ -115,7 +124,8 @@ def _relation_definitions(
 
 def get_card_type_schema(
     session: Session,
-    card_type: str
+    card_type: str,
+    world_id: UUID | None = None
 ) -> CardTypeSchemaOut:
     """
     @brief Return shared schema entries, including legacy card values
@@ -124,7 +134,15 @@ def get_card_type_schema(
     """
 
     _validate_card_type(card_type)
-    field_definitions = _field_definitions(session, card_type)
+    resolved_world_id = resolve_world_id(
+        session=session,
+        world_id=world_id
+    )
+    field_definitions = _field_definitions(
+        session=session,
+        world_id=resolved_world_id,
+        card_type=card_type
+    )
     field_keys = [
         definition.field_key
         for definition in field_definitions
@@ -132,7 +150,10 @@ def get_card_type_schema(
     known_fields = set(field_keys)
     cards = session.scalars(
         select(Card)
-        .where(Card.card_type == card_type)
+        .where(
+            Card.world_id == resolved_world_id,
+            Card.card_type == card_type
+        )
         .order_by(Card.created_at.asc())
     ).all()
     for card in cards:
@@ -142,7 +163,11 @@ def get_card_type_schema(
                 field_keys.append(key)
                 known_fields.add(key)
 
-    relation_definitions = _relation_definitions(session, card_type)
+    relation_definitions = _relation_definitions(
+        session=session,
+        world_id=resolved_world_id,
+        card_type=card_type
+    )
     relation_pairs = [
         (
             definition.forward_label,
@@ -158,6 +183,7 @@ def get_card_type_schema(
         )
         .join(Card, Card.id == CardRelation.source_card_id)
         .where(
+            Card.world_id == resolved_world_id,
             Card.card_type == card_type,
             CardRelation.preset_key.is_(None)
         )
@@ -193,6 +219,7 @@ def get_card_type_schema(
 
 def _ensure_field_definitions(
     session: Session,
+    world_id: UUID,
     card_type: str,
     cards: list[Card]
 ) -> list[CustomFieldDefinition]:
@@ -202,7 +229,11 @@ def _ensure_field_definitions(
     @return Ordered field definitions
     """
 
-    definitions = _field_definitions(session, card_type)
+    definitions = _field_definitions(
+        session=session,
+        world_id=world_id,
+        card_type=card_type
+    )
     known_keys = {
         definition.field_key
         for definition in definitions
@@ -213,6 +244,7 @@ def _ensure_field_definitions(
             key = _field_key(field)
             if key and key not in known_keys:
                 definition = CustomFieldDefinition(
+                    world_id=world_id,
                     card_type=card_type,
                     field_key=key,
                     position=next_position
@@ -221,13 +253,20 @@ def _ensure_field_definitions(
                 definitions.append(definition)
                 known_keys.add(key)
                 next_position += 1
-    if next_position != len(_field_definitions(session, card_type)):
+    if next_position != len(
+        _field_definitions(
+            session=session,
+            world_id=world_id,
+            card_type=card_type
+        )
+    ):
         session.flush()
     return definitions
 
 
 def sync_card_fields(
     session: Session,
+    world_id: UUID,
     card_type: str,
     current_card_id: UUID | None,
     incoming_fields: list[dict[str, str]]
@@ -239,6 +278,10 @@ def sync_card_fields(
     """
 
     _validate_card_type(card_type)
+    resolved_world_id = resolve_world_id(
+        session=session,
+        world_id=world_id
+    )
     incoming_values: dict[str, str] = {}
     for field in incoming_fields:
         key = field["key"].strip()
@@ -252,12 +295,16 @@ def sync_card_fields(
     cards = list(
         session.scalars(
             select(Card)
-            .where(Card.card_type == card_type)
+            .where(
+                Card.world_id == resolved_world_id,
+                Card.card_type == card_type
+            )
             .order_by(Card.created_at.asc())
         ).all()
     )
     definitions = _ensure_field_definitions(
         session=session,
+        world_id=resolved_world_id,
         card_type=card_type,
         cards=cards
     )
@@ -273,6 +320,7 @@ def sync_card_fields(
     next_position = len(definitions)
     for key in new_keys:
         definition = CustomFieldDefinition(
+            world_id=resolved_world_id,
             card_type=card_type,
             field_key=key,
             position=next_position
@@ -323,7 +371,8 @@ def sync_card_fields(
 
 def sync_custom_relation_definitions(
     session: Session,
-    card_type: str
+    card_type: str,
+    world_id: UUID
 ) -> None:
     """
     @brief Persist definitions for custom relationships on a card type
@@ -331,7 +380,15 @@ def sync_custom_relation_definitions(
     @return None
     """
 
-    definitions = _relation_definitions(session, card_type)
+    resolved_world_id = resolve_world_id(
+        session=session,
+        world_id=world_id
+    )
+    definitions = _relation_definitions(
+        session=session,
+        world_id=resolved_world_id,
+        card_type=card_type
+    )
     known_pairs = {
         (
             definition.forward_label,
@@ -348,6 +405,7 @@ def sync_custom_relation_definitions(
         )
         .join(Card, Card.id == CardRelation.source_card_id)
         .where(
+            Card.world_id == resolved_world_id,
             Card.card_type == card_type,
             CardRelation.preset_key.is_(None)
         )
@@ -359,6 +417,7 @@ def sync_custom_relation_definitions(
             continue
         session.add(
             CustomRelationDefinition(
+                world_id=resolved_world_id,
                 card_type=card_type,
                 forward_label=forward_label,
                 inverse_label=inverse_label,
@@ -373,7 +432,8 @@ def sync_custom_relation_definitions(
 def remove_category_fields(
     session: Session,
     card_type: str,
-    field_keys: list[str]
+    field_keys: list[str],
+    world_id: UUID
 ) -> RemovedSchemaEntries:
     """
     @brief Remove shared fields from every card of one category
@@ -392,9 +452,17 @@ def remove_category_fields(
             affected_cards=0
         )
 
+    resolved_world_id = resolve_world_id(
+        session=session,
+        world_id=world_id
+    )
     definitions = [
         definition
-        for definition in _field_definitions(session, card_type)
+        for definition in _field_definitions(
+            session=session,
+            world_id=resolved_world_id,
+            card_type=card_type
+        )
         if definition.field_key in normalized_keys
     ]
     known_keys = {
@@ -402,7 +470,10 @@ def remove_category_fields(
         for definition in definitions
     }
     cards = session.scalars(
-        select(Card).where(Card.card_type == card_type)
+        select(Card).where(
+            Card.world_id == resolved_world_id,
+            Card.card_type == card_type
+        )
     ).all()
     affected_cards = 0
     for card in cards:
@@ -426,7 +497,8 @@ def remove_category_fields(
 def remove_custom_relation_definitions(
     session: Session,
     card_type: str,
-    relation_pairs: list[tuple[str, str]]
+    relation_pairs: list[tuple[str, str]],
+    world_id: UUID
 ) -> RemovedSchemaEntries:
     """
     @brief Remove shared relationship definitions and their actual links
@@ -448,9 +520,17 @@ def remove_custom_relation_definitions(
             affected_cards=0
         )
 
+    resolved_world_id = resolve_world_id(
+        session=session,
+        world_id=world_id
+    )
     definitions = [
         definition
-        for definition in _relation_definitions(session, card_type)
+        for definition in _relation_definitions(
+            session=session,
+            world_id=resolved_world_id,
+            card_type=card_type
+        )
         if (
             definition.forward_label,
             definition.inverse_label
@@ -460,6 +540,7 @@ def remove_custom_relation_definitions(
         select(CardRelation, Card.id)
         .join(Card, Card.id == CardRelation.source_card_id)
         .where(
+            Card.world_id == resolved_world_id,
             Card.card_type == card_type,
             CardRelation.preset_key.is_(None)
         )

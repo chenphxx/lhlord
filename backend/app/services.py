@@ -26,6 +26,7 @@ from app.schemas import (
     RelatedCard,
     RelationInput
 )
+from app.worlds import resolve_world_id
 
 
 def _field_value_map(
@@ -266,6 +267,7 @@ def _validate_type_and_icon(card_type: str, icon: str) -> None:
 
 
 def _build_card(
+    world_id: UUID,
     card_type: str,
     name: str,
     icon: str,
@@ -294,6 +296,7 @@ def _build_card(
     )
 
     return Card(
+        world_id=world_id,
         card_type=card_type,
         name=name,
         icon=icon,
@@ -302,7 +305,10 @@ def _build_card(
     )
 
 
-def _build_linked_card(new_target: LinkedCardInput) -> Card:
+def _build_linked_card(
+    world_id: UUID,
+    new_target: LinkedCardInput
+) -> Card:
     """
     @brief Construct a related card inside the parent transaction
 
@@ -312,6 +318,7 @@ def _build_linked_card(new_target: LinkedCardInput) -> Card:
     """
 
     return _build_card(
+        world_id=world_id,
         card_type=new_target.card_type,
         name=new_target.name,
         icon=new_target.icon,
@@ -322,7 +329,8 @@ def _build_linked_card(new_target: LinkedCardInput) -> Card:
 
 def _resolve_related_card(
     session: Session,
-    relation_input: RelationInput
+    relation_input: RelationInput,
+    world_id: UUID
 ) -> Card:
     """
     @brief Resolve an existing target or create a new target in the transaction
@@ -340,6 +348,11 @@ def _resolve_related_card(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="选择的关联对象不存在"
             )
+        if target.world_id != world_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="关联对象不属于当前世界"
+            )
         return target
 
     if relation_input.new_target is None:
@@ -348,11 +361,15 @@ def _resolve_related_card(
             detail="缺少关联对象"
         )
 
-    target = _build_linked_card(relation_input.new_target)
+    target = _build_linked_card(
+        world_id=world_id,
+        new_target=relation_input.new_target
+    )
     session.add(target)
     session.flush()
     field_sync = sync_card_fields(
         session=session,
+        world_id=world_id,
         card_type=target.card_type,
         current_card_id=target.id,
         incoming_fields=target.custom_fields
@@ -507,7 +524,8 @@ def _make_relation(
 def _create_relations(
     session: Session,
     source_card: Card,
-    relation_inputs: Iterable[RelationInput]
+    relation_inputs: Iterable[RelationInput],
+    world_id: UUID
 ) -> None:
     """
     @brief Validate and add all requested outgoing relationships
@@ -522,7 +540,8 @@ def _create_relations(
     for position, relation_input in enumerate(relation_inputs):
         target = _resolve_related_card(
             session=session,
-            relation_input=relation_input
+            relation_input=relation_input,
+            world_id=world_id
         )
         if target.id == source_card.id:
             raise HTTPException(
@@ -646,6 +665,7 @@ def card_to_response(card: Card) -> CardOut:
 
     return CardOut(
         id=card.id,
+        world_id=card.world_id,
         card_type=card.card_type,
         name=card.name,
         icon=card.icon,
@@ -680,7 +700,8 @@ def get_card_or_404(
 
 def list_cards(
     session: Session,
-    card_type: str
+    card_type: str,
+    world_id: UUID | None = None
 ) -> list[CardOut]:
     """
     @brief List all cards of one type, newest first
@@ -694,9 +715,16 @@ def list_cards(
             detail=f"未知对象类型: {card_type}"
         )
 
+    resolved_world_id = resolve_world_id(
+        session=session,
+        world_id=world_id
+    )
     cards = session.scalars(
         _load_card_query()
-        .where(Card.card_type == card_type)
+        .where(
+            Card.world_id == resolved_world_id,
+            Card.card_type == card_type
+        )
         .order_by(Card.created_at.desc())
     ).unique().all()
 
@@ -716,7 +744,12 @@ def create_card(
     @return Created card response
     """
 
+    world_id = resolve_world_id(
+        session=session,
+        world_id=payload.world_id
+    )
     card = _build_card(
+        world_id=world_id,
         card_type=payload.card_type,
         name=payload.name,
         icon=payload.icon,
@@ -730,6 +763,7 @@ def create_card(
         card_id = card.id
         field_sync = sync_card_fields(
             session=session,
+            world_id=world_id,
             card_type=card.card_type,
             current_card_id=card.id,
             incoming_fields=card.custom_fields
@@ -738,11 +772,13 @@ def create_card(
         _create_relations(
             session=session,
             source_card=card,
-            relation_inputs=payload.relations
+            relation_inputs=payload.relations,
+            world_id=world_id
         )
         sync_custom_relation_definitions(
             session=session,
-            card_type=card.card_type
+            card_type=card.card_type,
+            world_id=world_id
         )
         entity_type = get_entity_type(card.card_type)
         relation_values = _relation_values(
@@ -845,12 +881,14 @@ def update_card(
         field_removal = remove_category_fields(
             session=session,
             card_type=card.card_type,
-            field_keys=list(removed_field_keys)
+            field_keys=list(removed_field_keys),
+            world_id=card.world_id
         )
         relation_removal = remove_custom_relation_definitions(
             session=session,
             card_type=card.card_type,
-            relation_pairs=removed_relation_pairs
+            relation_pairs=removed_relation_pairs,
+            world_id=card.world_id
         )
         session.expire(card, ["outgoing_relations"])
 
@@ -881,6 +919,7 @@ def update_card(
 
         field_sync = sync_card_fields(
             session=session,
+            world_id=card.world_id,
             card_type=card.card_type,
             current_card_id=card.id,
             incoming_fields=card.custom_fields
@@ -894,12 +933,14 @@ def update_card(
             _create_relations(
                 session=session,
                 source_card=card,
-                relation_inputs=payload.relations
+                relation_inputs=payload.relations,
+                world_id=card.world_id
             )
 
         sync_custom_relation_definitions(
             session=session,
-            card_type=card.card_type
+            card_type=card.card_type,
+            world_id=card.world_id
         )
         entity_type = get_entity_type(card.card_type)
         after_relations = _relation_values(

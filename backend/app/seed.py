@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
 from app.models import Card, CardRelation
+from app.worlds import DEFAULT_SMALL_WORLD_ID, ensure_default_worlds
 
 
 def seed_database(session: Session) -> bool:
@@ -16,6 +17,9 @@ def seed_database(session: Session) -> bool:
     @return True when new seed data was created
     """
 
+    if ensure_default_worlds(session):
+        session.commit()
+
     card_count = session.scalar(
         select(func.count(Card.id))
     )
@@ -23,6 +27,7 @@ def seed_database(session: Session) -> bool:
         return False
 
     race = Card(
+        world_id=DEFAULT_SMALL_WORLD_ID,
         card_type="race",
         name="人族",
         icon="character/race-human.svg",
@@ -35,6 +40,7 @@ def seed_database(session: Session) -> bool:
         ]
     )
     sect = Card(
+        world_id=DEFAULT_SMALL_WORLD_ID,
         card_type="sect",
         name="青云宗",
         icon="organization/sect.svg",
@@ -47,6 +53,7 @@ def seed_database(session: Session) -> bool:
         ]
     )
     character = Card(
+        world_id=DEFAULT_SMALL_WORLD_ID,
         card_type="character",
         name="林昭",
         icon="character/player.svg",

@@ -2,6 +2,7 @@ import {
     ApiError,
     clearAuthToken,
     createCard,
+    createWorld,
     deleteCard,
     exportCatalog,
     getCardTypeSchema,
@@ -9,6 +10,7 @@ import {
     getCatalog,
     getAuthToken,
     getStats,
+    getWorlds,
     importCatalog,
     login as loginRequest,
     recordVisit,
@@ -23,12 +25,14 @@ import type {
     Catalog,
     CustomField,
     EntityTypeDefinition,
+    GameWorld,
     LinkedCardDraft,
     OperationLogEntry,
     RelatedCard,
     RelationInput,
     RelationPreset,
-    StatsSummary
+    StatsSummary,
+    WorldTier
 } from "./types";
 import "./styles.css";
 
@@ -118,6 +122,13 @@ let statsError = "";
 let loginLoading = false;
 let loginError = "";
 let loginUsername = "";
+let worlds: GameWorld[] = [];
+let currentWorldId = "";
+let worldMenuOpen = false;
+let worldModalLayer: HTMLDivElement | null = null;
+let worldSaving = false;
+let worldError = "";
+let worldName = "";
 
 const primaryNavTypeIds = [
     "sect",
@@ -133,6 +144,21 @@ const primaryNavTypeIds = [
 
 const navLayoutStorageKey = "lhlord.nav-layout.v1";
 const visitorStorageKey = "lhlord.visitor-id.v1";
+const worldStorageKey = "lhlord.world-id.v1";
+
+const worldTierLabels: Record<WorldTier, string> = {
+    small: "小世界",
+    large: "大世界",
+    immortal: "仙界",
+    upper: "上层位面"
+};
+
+const worldTierOrder: WorldTier[] = [
+    "small",
+    "large",
+    "immortal",
+    "upper"
+];
 
 
 function escapeHtml(value: string): string
@@ -164,6 +190,52 @@ function findType(typeId: string): EntityTypeDefinition
         throw new Error(`未知对象类型: ${typeId}`);
     }
     return entityType;
+}
+
+
+function currentWorld(): GameWorld | null
+{
+    return worlds.find((world) => world.id === currentWorldId) ?? null;
+}
+
+
+function worldTierName(tier: WorldTier): string
+{
+    return worldTierLabels[tier];
+}
+
+
+function saveCurrentWorldId(): void
+{
+    try
+    {
+        window.localStorage.setItem(worldStorageKey, currentWorldId);
+    }
+    catch
+    {
+        // The current page can still switch worlds when storage is unavailable.
+    }
+}
+
+
+function initializeWorldSelection(availableWorlds: GameWorld[]): void
+{
+    worlds = availableWorlds;
+    let storedWorldId = "";
+    try
+    {
+        storedWorldId = window.localStorage.getItem(worldStorageKey) ?? "";
+    }
+    catch
+    {
+        storedWorldId = "";
+    }
+    const selected = worlds.find((world) => world.id === storedWorldId)
+        ?? worlds.find((world) => world.tier === "small")
+        ?? worlds[0]
+        ?? null;
+    currentWorldId = selected?.id ?? "";
+    saveCurrentWorldId();
 }
 
 
@@ -571,6 +643,92 @@ function renderNav(): string
             }
         )
         .join("");
+}
+
+
+function renderWorldSwitcher(): string
+{
+    const selectedWorld = currentWorld();
+    if (!selectedWorld)
+    {
+        return `<span class="object-nav-balance" aria-hidden="true"></span>`;
+    }
+
+    const menuHidden = worldMenuOpen ? "" : "hidden";
+    const tierGroups = worldTierOrder
+        .map(
+            (tier) => (
+                {
+                    tier,
+                    worlds: worlds.filter((world) => world.tier === tier)
+                }
+            )
+        )
+        .filter((group) => group.worlds.length);
+
+    return `
+        <div class="world-nav" data-world-nav>
+            <button
+                class="nav-object world-nav-trigger${worldMenuOpen ? " is-active" : ""}"
+                type="button"
+                data-action="toggle-world-nav"
+                aria-haspopup="menu"
+                aria-expanded="${worldMenuOpen ? "true" : "false"}"
+                aria-controls="world-switcher-menu"
+                aria-label="切换世界，当前为${escapeHtml(selectedWorld.name)}"
+                title="切换世界：${escapeHtml(selectedWorld.name)}"
+            >
+                <span class="world-nav-glyph" aria-hidden="true">界</span>
+                <span>世界</span>
+            </button>
+            <div
+                id="world-switcher-menu"
+                class="world-nav-menu"
+                role="menu"
+                aria-label="切换世界"
+                ${menuHidden}
+            >
+                <div class="world-nav-current">
+                    <span>${escapeHtml(worldTierName(selectedWorld.tier))}</span>
+                    <strong>${escapeHtml(selectedWorld.name)}</strong>
+                </div>
+                ${tierGroups
+                    .map(
+                        (group) => `
+                            <section class="world-nav-group">
+                                <h3>${escapeHtml(worldTierName(group.tier))}</h3>
+                                ${group.worlds
+                                    .map(
+                                        (world) => `
+                                            <button
+                                                class="world-nav-item${world.id === currentWorldId ? " is-active" : ""}"
+                                                type="button"
+                                                role="menuitemradio"
+                                                aria-checked="${world.id === currentWorldId ? "true" : "false"}"
+                                                data-action="select-world"
+                                                data-world-id="${escapeHtml(world.id)}"
+                                            >
+                                                <span class="world-nav-dot" aria-hidden="true"></span>
+                                                <span>${escapeHtml(world.name)}</span>
+                                            </button>
+                                        `
+                                    )
+                                    .join("")}
+                            </section>
+                        `
+                    )
+                    .join("")}
+                <button
+                    class="world-create-button"
+                    type="button"
+                    data-action="create-world"
+                >
+                    <span aria-hidden="true">＋</span>
+                    新建小世界
+                </button>
+            </div>
+        </div>
+    `;
 }
 
 
@@ -1056,7 +1214,7 @@ function renderApp(): void
                 </div>
             </div>
             <nav class="object-nav" aria-label="对象类型">
-                <span class="object-nav-balance" aria-hidden="true"></span>
+                ${renderWorldSwitcher()}
                 <div class="object-nav-primary" role="tablist">
                     ${renderNav()}
                 </div>
@@ -1071,6 +1229,14 @@ function renderApp(): void
                     <div class="title-line">
                         <h1 id="category-title">${escapeHtml(currentType.name)}</h1>
                         <span class="card-count">${escapeHtml(countLabel)}</span>
+                        ${currentWorld()
+                            ? `
+                                <span class="world-context">
+                                    ${escapeHtml(worldTierName(currentWorld()?.tier ?? "small"))}
+                                    · ${escapeHtml(currentWorld()?.name ?? "")}
+                                </span>
+                            `
+                            : ""}
                     </div>
                     <p class="category-description">
                         ${escapeHtml(categoryDescription(currentType.id))}
@@ -1591,7 +1757,18 @@ async function boot(): Promise<void>
 
     try
     {
-        catalog = await getCatalog();
+        const [catalogPayload, availableWorlds] = await Promise.all(
+            [
+                getCatalog(),
+                getWorlds()
+            ]
+        );
+        catalog = catalogPayload;
+        initializeWorldSelection(availableWorlds);
+        if (!currentWorldId)
+        {
+            throw new Error("当前没有可编辑的世界");
+        }
         initializeNavLayout();
         currentTypeId = typeFromHash() ?? defaultTypeId();
         updateHash(currentTypeId);
@@ -1622,13 +1799,21 @@ function handleUnauthorized(
 {
     clearAuthToken();
     catalog = null;
+    worlds = [];
+    currentWorldId = "";
     currentCards = [];
     currentSchema = null;
     statsSummary = null;
     loginError = message;
     closeEditor();
     closeStatsPanel();
+    worldModalLayer?.remove();
+    worldModalLayer = null;
+    document.removeEventListener("keydown", handleWorldModalKeydown);
+    worldSaving = false;
+    worldMenuOpen = false;
     otherMenuOpen = false;
+    document.body.classList.remove("has-modal");
     renderLogin();
 }
 
@@ -1696,8 +1881,8 @@ async function loadCurrentCards(): Promise<void>
     {
         const [cards, schema] = await Promise.all(
             [
-                getCards(currentTypeId),
-                getCardTypeSchema(currentTypeId)
+                getCards(currentTypeId, currentWorldId),
+                getCardTypeSchema(currentTypeId, currentWorldId)
             ]
         );
         if (sequence !== requestSequence)
@@ -1997,6 +2182,225 @@ function closeEditor(): void
 }
 
 
+function renderWorldCreator(): void
+{
+    if (!worldModalLayer)
+    {
+        return;
+    }
+
+    worldModalLayer.innerHTML = `
+        <div class="world-dialog-backdrop">
+            <section
+                class="world-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="world-dialog-title"
+            >
+                <header class="world-dialog-header">
+                    <div>
+                        <p class="eyebrow">NEW WORLD</p>
+                        <h2 id="world-dialog-title">新建小世界</h2>
+                    </div>
+                    <button
+                        class="modal-close"
+                        type="button"
+                        data-world-action="close"
+                        aria-label="关闭新建世界"
+                        ${worldSaving ? "disabled" : ""}
+                    >×</button>
+                </header>
+                <form id="world-creator-form">
+                    <div class="world-dialog-body">
+                        <span class="world-tier-stamp">小世界</span>
+                        <label class="form-label">
+                            <span>世界名称 <em>必填</em></span>
+                            <input
+                                id="world-name"
+                                type="text"
+                                maxlength="80"
+                                value="${escapeHtml(worldName)}"
+                                placeholder="例如：云海界"
+                                ${worldSaving ? "disabled" : ""}
+                            >
+                        </label>
+                        <p class="world-dialog-note">
+                            新世界中的对象、字段与因缘将与其他世界独立保存
+                        </p>
+                        ${worldError
+                            ? `<p class="world-dialog-error" role="alert">${escapeHtml(worldError)}</p>`
+                            : ""}
+                    </div>
+                    <footer class="world-dialog-footer">
+                        <button
+                            class="secondary-button"
+                            type="button"
+                            data-world-action="close"
+                            ${worldSaving ? "disabled" : ""}
+                        >取消</button>
+                        <button
+                            class="primary-button"
+                            type="submit"
+                            ${worldSaving ? "disabled" : ""}
+                        >${worldSaving ? "正在开辟……" : "开辟世界"}</button>
+                    </footer>
+                </form>
+            </section>
+        </div>
+    `;
+}
+
+
+function closeWorldCreator(): void
+{
+    if (!worldModalLayer || worldSaving)
+    {
+        return;
+    }
+    worldModalLayer.remove();
+    worldModalLayer = null;
+    document.removeEventListener("keydown", handleWorldModalKeydown);
+    if (!activeEditor)
+    {
+        document.body.classList.remove("has-modal");
+    }
+    worldError = "";
+    worldName = "";
+}
+
+
+function openWorldCreator(): void
+{
+    if (worldModalLayer)
+    {
+        return;
+    }
+
+    setWorldMenuOpen(false);
+    worldSaving = false;
+    worldError = "";
+    worldName = "";
+    worldModalLayer = document.createElement("div");
+    worldModalLayer.id = "world-modal-layer";
+    worldModalLayer.className = "modal-layer";
+    worldModalLayer.addEventListener("click", handleWorldModalClick);
+    worldModalLayer.addEventListener(
+        "submit",
+        (event) =>
+        {
+            event.preventDefault();
+            void submitWorldCreator();
+        }
+    );
+    document.body.append(worldModalLayer);
+    document.body.classList.add("has-modal");
+    document.addEventListener("keydown", handleWorldModalKeydown);
+    renderWorldCreator();
+    window.requestAnimationFrame(
+        () => document.querySelector<HTMLInputElement>("#world-name")?.focus()
+    );
+}
+
+
+function handleWorldModalClick(event: MouseEvent): void
+{
+    const target = event.target;
+    if (!(target instanceof Element))
+    {
+        return;
+    }
+    if (
+        target.classList.contains("world-dialog-backdrop")
+        || target.closest("[data-world-action=\"close\"]")
+    )
+    {
+        closeWorldCreator();
+    }
+}
+
+
+function handleWorldModalKeydown(event: KeyboardEvent): void
+{
+    if (!worldModalLayer)
+    {
+        return;
+    }
+    if (event.key === "Escape" && !worldSaving)
+    {
+        event.preventDefault();
+        closeWorldCreator();
+        return;
+    }
+    if (event.key !== "Tab")
+    {
+        return;
+    }
+
+    const focusable = [
+        ...worldModalLayer.querySelectorAll<HTMLElement>(
+            "button:not([disabled]), input:not([disabled])"
+        )
+    ].filter((element) => element.offsetParent !== null);
+    const first = focusable[0];
+    const last = focusable.at(-1);
+    if (!first || !last)
+    {
+        return;
+    }
+    if (event.shiftKey && document.activeElement === first)
+    {
+        event.preventDefault();
+        last.focus();
+    }
+    else if (!event.shiftKey && document.activeElement === last)
+    {
+        event.preventDefault();
+        first.focus();
+    }
+}
+
+
+async function submitWorldCreator(): Promise<void>
+{
+    if (!worldModalLayer || worldSaving)
+    {
+        return;
+    }
+    const input = worldModalLayer.querySelector<HTMLInputElement>("#world-name");
+    const name = input?.value.trim() ?? "";
+    if (!name)
+    {
+        worldError = "请填写小世界名称";
+        renderWorldCreator();
+        window.requestAnimationFrame(
+            () => document.querySelector<HTMLInputElement>("#world-name")?.focus()
+        );
+        return;
+    }
+
+    worldName = name;
+    worldSaving = true;
+    worldError = "";
+    renderWorldCreator();
+    try
+    {
+        const created = await createWorld(name);
+        worlds.push(created);
+        worldSaving = false;
+        closeWorldCreator();
+        await selectWorld(created.id);
+        showToast(`小世界「${created.name}」已开辟`, "success");
+        void refreshStats();
+    }
+    catch (error)
+    {
+        worldSaving = false;
+        worldError = errorMessage(error);
+        renderWorldCreator();
+    }
+}
+
+
 async function loadEditorOptions(): Promise<void>
 {
     if (!activeEditor || !catalog)
@@ -2016,7 +2420,10 @@ async function loadEditorOptions(): Promise<void>
                 async (typeId) => (
                     {
                         typeId,
-                        cards: await getCards(typeId)
+                        cards: await getCards(
+                            typeId,
+                            currentWorldId
+                        )
                     }
                 )
             )
@@ -3650,6 +4057,7 @@ function buildCardPayload(editor: EditorState): CardWritePayload
     if (editor.mode === "create")
     {
         payload.card_type = editor.type.id;
+        payload.world_id = currentWorldId;
     }
     return payload;
 }
@@ -3687,6 +4095,7 @@ async function saveEditor(): Promise<void>
         {
             await createCard(
                 payload as CardWritePayload & {
+                    world_id: string;
                     card_type: string;
                     name: string;
                     icon: string;
@@ -3821,6 +4230,7 @@ function setOtherMenuOpen(
     menu.hidden = !open;
     if (open)
     {
+        setWorldMenuOpen(false);
         window.requestAnimationFrame(
             () =>
             {
@@ -3838,6 +4248,68 @@ function setOtherMenuOpen(
 function toggleOtherMenu(): void
 {
     setOtherMenuOpen(!otherMenuOpen);
+}
+
+
+function setWorldMenuOpen(
+    open: boolean,
+    returnFocus = false
+): void
+{
+    worldMenuOpen = open;
+    const trigger = document.querySelector<HTMLButtonElement>(
+        "[data-action=\"toggle-world-nav\"]"
+    );
+    const menu = document.querySelector<HTMLElement>("#world-switcher-menu");
+    if (!trigger || !menu)
+    {
+        return;
+    }
+
+    trigger.setAttribute("aria-expanded", open ? "true" : "false");
+    trigger.classList.toggle("is-active", open);
+    menu.hidden = !open;
+    if (open)
+    {
+        setOtherMenuOpen(false);
+        window.requestAnimationFrame(
+            () => menu.querySelector<HTMLButtonElement>(".world-nav-item")?.focus()
+        );
+    }
+    else if (returnFocus)
+    {
+        trigger.focus();
+    }
+}
+
+
+function toggleWorldMenu(): void
+{
+    setWorldMenuOpen(!worldMenuOpen);
+}
+
+
+async function selectWorld(worldId: string): Promise<void>
+{
+    if (
+        worldId === currentWorldId
+        || !worlds.some((world) => world.id === worldId)
+    )
+    {
+        setWorldMenuOpen(false);
+        return;
+    }
+
+    closeEditor();
+    setWorldMenuOpen(false);
+    currentWorldId = worldId;
+    saveCurrentWorldId();
+    currentCards = [];
+    currentSchema = null;
+    focusedCardId = null;
+    renderApp();
+    await loadCurrentCards();
+    void recordCurrentVisit();
 }
 
 
@@ -4250,7 +4722,7 @@ async function importArchiveFile(file: File): Promise<void>
         return;
     }
     const confirmed = window.confirm(
-        "导入会覆盖当前全部卡片和关联关系，是否继续？\n\n建议先使用“导出”备份当前数据。"
+        "导入会覆盖当前全部世界、卡片和关联关系，是否继续？\n\n建议先使用“导出”备份当前数据。"
     );
     if (!confirmed)
     {
@@ -4268,10 +4740,12 @@ async function importArchiveFile(file: File): Promise<void>
             saveNavLayout();
         }
         showToast(
-            `已导入 ${result.imported_cards} 张卡片和 ${result.imported_relations} 条关联`,
+            `已导入 ${result.imported_worlds} 个世界、${result.imported_cards} 张卡片和 ${result.imported_relations} 条关联`,
             "success"
         );
         dataTransferBusy = null;
+        const importedWorlds = await getWorlds();
+        initializeWorldSelection(importedWorlds);
         await loadCurrentCards();
         void refreshStats();
     }
@@ -4341,6 +4815,25 @@ async function handleAppClick(event: MouseEvent): Promise<void>
     if (action === "trigger-import")
     {
         document.querySelector<HTMLInputElement>("#import-archive")?.click();
+        return;
+    }
+    if (action === "toggle-world-nav")
+    {
+        toggleWorldMenu();
+        return;
+    }
+    if (action === "select-world")
+    {
+        const worldId = actionElement.dataset.worldId;
+        if (worldId)
+        {
+            await selectWorld(worldId);
+        }
+        return;
+    }
+    if (action === "create-world")
+    {
+        openWorldCreator();
         return;
     }
     if (action === "toggle-other-nav")
@@ -4439,16 +4932,21 @@ app.addEventListener(
 document.addEventListener("click", (event) => {
     if
     (
-        !otherMenuOpen
+        (!otherMenuOpen && !worldMenuOpen)
         || !(event.target instanceof Node)
     )
     {
         return;
     }
     const otherNav = document.querySelector(".other-nav");
-    if (!otherNav?.contains(event.target))
+    const worldNav = document.querySelector(".world-nav");
+    if (otherMenuOpen && !otherNav?.contains(event.target))
     {
         setOtherMenuOpen(false);
+    }
+    if (worldMenuOpen && !worldNav?.contains(event.target))
+    {
+        setWorldMenuOpen(false);
     }
 });
 document.addEventListener("keydown", (event) => {
@@ -4466,6 +4964,12 @@ document.addEventListener("keydown", (event) => {
     {
         event.preventDefault();
         setOtherMenuOpen(false, true);
+        return;
+    }
+    if (worldMenuOpen)
+    {
+        event.preventDefault();
+        setWorldMenuOpen(false, true);
     }
 });
 window.addEventListener("hashchange", () => {

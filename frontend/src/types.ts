@@ -1,5 +1,15 @@
 export type Cardinality = "one" | "many";
 export type RelationDirection = "outgoing" | "incoming";
+export type WorldTier = "small" | "large" | "immortal" | "upper";
+
+
+export interface GameWorld
+{
+    id: string;
+    tier: WorldTier;
+    name: string;
+    created_at: string;
+}
 
 
 export interface EntityTypeDefinition
@@ -63,6 +73,7 @@ export interface CardRelation
 export interface Card
 {
     id: string;
+    world_id: string;
     card_type: string;
     name: string;
     icon: string;
@@ -120,6 +131,7 @@ export interface RelationInput
 
 export interface CardWritePayload
 {
+    world_id?: string;
     card_type?: string;
     name?: string;
     icon?: string;

@@ -10,6 +10,7 @@ from app.auth import public_router, require_admin, sync_admin_account
 from app.config import settings
 from app.database import SessionLocal
 from app.routes import router
+from app.worlds import ensure_default_worlds
 
 
 @asynccontextmanager
@@ -24,6 +25,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     if not settings.skip_admin_sync_on_startup:
         with SessionLocal() as session:
             sync_admin_account(session)
+            if ensure_default_worlds(session):
+                session.commit()
     yield
 
 

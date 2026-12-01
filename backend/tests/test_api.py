@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.auth import hash_password, sync_admin_account, verify_password
 from app.models import AdminAccount, Card, CardRelation
 from app.seed import seed_database
+from app.worlds import DEFAULT_SMALL_WORLD_ID
 
 
 def create_card(
@@ -19,7 +20,8 @@ def create_card(
     name: str,
     icon: str,
     custom_fields: list[dict[str, str]] | None = None,
-    relations: list[dict[str, object]] | None = None
+    relations: list[dict[str, object]] | None = None,
+    world_id: str | None = None
 ) -> dict[str, object]:
     """
     @brief Create a card through the public API
@@ -30,6 +32,7 @@ def create_card(
     response = client.post(
         "/api/cards",
         json={
+            **({"world_id": world_id} if world_id else {}),
             "card_type": card_type,
             "name": name,
             "icon": icon,
@@ -66,6 +69,122 @@ def test_catalog_has_fixed_types_and_icon_pools(
     assert type_by_id["cultivation"]["name"] == "修炼"
     assert type_by_id["metal"]["default_icon"] == "element/metal.svg"
     assert type_by_id["spirit_field"]["name"] == "灵田"
+
+
+def test_worlds_include_four_tiers_and_allow_new_small_worlds(
+    client: TestClient
+) -> None:
+    """
+    @brief Verify world metadata and small-world creation
+    """
+
+    response = client.get("/api/worlds")
+    assert response.status_code == 200
+    worlds = response.json()["items"]
+    assert [world["tier"] for world in worlds] == [
+        "small",
+        "large",
+        "immortal",
+        "upper"
+    ]
+
+    created = client.post(
+        "/api/worlds",
+        json={
+            "tier": "small",
+            "name": "云海界"
+        }
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["tier"] == "small"
+    assert created.json()["name"] == "云海界"
+
+    duplicate = client.post(
+        "/api/worlds",
+        json={
+            "tier": "small",
+            "name": "云海界"
+        }
+    )
+    assert duplicate.status_code == 409
+
+    invalid_tier = client.post(
+        "/api/worlds",
+        json={
+            "tier": "large",
+            "name": "新的大世界"
+        }
+    )
+    assert invalid_tier.status_code == 422
+
+
+def test_cards_and_category_fields_are_isolated_by_world(
+    client: TestClient
+) -> None:
+    """
+    @brief Verify cards and category schemas do not leak across worlds
+    """
+
+    worlds = client.get("/api/worlds").json()["items"]
+    large_world_id = next(
+        world["id"]
+        for world in worlds
+        if world["tier"] == "large"
+    )
+    create_card(
+        client,
+        "character",
+        "青岚行者",
+        "character/player.svg",
+        custom_fields=[
+            {
+                "key": "小世界境界",
+                "value": "炼气"
+            }
+        ]
+    )
+    large_card = create_card(
+        client,
+        "character",
+        "玄天来客",
+        "character/player.svg",
+        world_id=large_world_id
+    )
+
+    small_cards = client.get(
+        "/api/cards",
+        params={
+            "type": "character",
+            "world_id": str(DEFAULT_SMALL_WORLD_ID)
+        }
+    ).json()["items"]
+    large_cards = client.get(
+        "/api/cards",
+        params={
+            "type": "character",
+            "world_id": large_world_id
+        }
+    ).json()["items"]
+    assert [card["name"] for card in small_cards] == ["青岚行者"]
+    assert [card["name"] for card in large_cards] == ["玄天来客"]
+    assert large_card["world_id"] == large_world_id
+
+    small_schema = client.get(
+        "/api/card-types/character/schema",
+        params={"world_id": str(DEFAULT_SMALL_WORLD_ID)}
+    ).json()
+    large_schema = client.get(
+        "/api/card-types/character/schema",
+        params={"world_id": large_world_id}
+    ).json()
+    assert "小世界境界" in {
+        field["key"]
+        for field in small_schema["custom_fields"]
+    }
+    assert "小世界境界" not in {
+        field["key"]
+        for field in large_schema["custom_fields"]
+    }
 
 
 def test_create_nested_cards_and_expose_reverse_relationships(
@@ -506,10 +625,13 @@ def test_export_and_import_archive_round_trip(
             "cards.json",
             "ui-settings.json",
             "analytics.json",
-            "card-schemas.json"
+            "card-schemas.json",
+            "worlds.json"
         }
         cards_document = json.loads(archive.read("cards.json"))
         assert len(cards_document["cards"]) == 3
+        worlds_document = json.loads(archive.read("worlds.json"))
+        assert len(worlds_document["worlds"]) == 4
 
     create_card(
         client,
@@ -526,6 +648,7 @@ def test_export_and_import_archive_round_trip(
     assert import_response.status_code == 200, import_response.text
     assert import_response.json()["imported_cards"] == 3
     assert import_response.json()["imported_relations"] == 2
+    assert import_response.json()["imported_worlds"] == 4
     assert import_response.json()["nav_layout"] == nav_layout
 
     spell_response = client.get(

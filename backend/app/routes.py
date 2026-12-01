@@ -22,7 +22,16 @@ from app.archive import (
 from app.catalog import catalog_payload
 from app.card_schema import get_card_type_schema
 from app.database import get_db
-from app.schemas import CardCreate, CardOut, CardsResponse, CardTypeSchemaOut, CardUpdate
+from app.schemas import (
+    CardCreate,
+    CardOut,
+    CardsResponse,
+    CardTypeSchemaOut,
+    CardUpdate,
+    WorldCreate,
+    WorldOut,
+    WorldsResponse
+)
 from app.services import (
     card_to_response,
     create_card,
@@ -31,6 +40,7 @@ from app.services import (
     list_cards,
     update_card
 )
+from app.worlds import create_small_world, list_worlds
 
 
 router = APIRouter(prefix="/api")
@@ -45,6 +55,43 @@ def get_catalog() -> dict[str, object]:
     """
 
     return catalog_payload()
+
+
+@router.get(
+    "/worlds",
+    response_model=WorldsResponse
+)
+def get_worlds(
+    session: Session = Depends(get_db)
+) -> WorldsResponse:
+    """
+    @brief Return all worlds grouped by world tier
+
+    @return World list
+    """
+
+    return WorldsResponse(items=list_worlds(session))
+
+
+@router.post(
+    "/worlds",
+    response_model=WorldOut,
+    status_code=status.HTTP_201_CREATED
+)
+def create_world(
+    payload: WorldCreate,
+    session: Session = Depends(get_db)
+) -> WorldOut:
+    """
+    @brief Create a new editable small world
+
+    @return Created world
+    """
+
+    return create_small_world(
+        session=session,
+        payload=payload
+    )
 
 
 @router.post(
@@ -99,6 +146,7 @@ def get_stats(
 )
 def get_cards(
     card_type: str = Query(alias="type"),
+    world_id: UUID | None = Query(default=None),
     session: Session = Depends(get_db)
 ) -> CardsResponse:
     """
@@ -110,7 +158,8 @@ def get_cards(
     return CardsResponse(
         items=list_cards(
             session=session,
-            card_type=card_type
+            card_type=card_type,
+            world_id=world_id
         )
     )
 
@@ -121,6 +170,7 @@ def get_cards(
 )
 def get_schema(
     card_type: str,
+    world_id: UUID | None = Query(default=None),
     session: Session = Depends(get_db)
 ) -> CardTypeSchemaOut:
     """
@@ -131,7 +181,8 @@ def get_schema(
 
     return get_card_type_schema(
         session=session,
-        card_type=card_type
+        card_type=card_type,
+        world_id=world_id
     )
 
 
