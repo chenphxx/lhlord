@@ -1792,21 +1792,50 @@ button:disabled
 
 .field-list
 {
+    --field-row-height: 34px;
+    --field-row-gap: 7px;
+
     display: grid;
+    max-height: calc((var(--field-row-height) * 4) + (var(--field-row-gap) * 3) + 22px);
     margin: 0 0 17px;
-    padding: 10px 12px;
+    padding: 10px 0;
     border-top: 1px solid rgba(87, 67, 48, 0.14);
     border-bottom: 1px solid rgba(87, 67, 48, 0.14);
-    background: rgba(255, 252, 244, 0.36);
-    gap: 7px;
+    background: transparent;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: var(--field-row-gap);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-color: rgba(121, 91, 59, 0.3) transparent;
+    scrollbar-width: thin;
 }
 
 
 .field-row
 {
     display: grid;
-    grid-template-columns: minmax(72px, 0.35fr) 1fr;
-    gap: 12px;
+    min-height: var(--field-row-height);
+    min-width: 0;
+    padding: 7px 9px;
+    border: 1px solid rgba(87, 67, 48, 0.13);
+    border-radius: 3px;
+    background: rgba(255, 252, 244, 0.46);
+    align-items: baseline;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+}
+
+
+.field-list::-webkit-scrollbar
+{
+    width: 5px;
+}
+
+
+.field-list::-webkit-scrollbar-thumb
+{
+    border-radius: 999px;
+    background: rgba(121, 91, 59, 0.3);
 }
 
 
@@ -1815,6 +1844,7 @@ button:disabled
     color: var(--ink-faint);
     font-size: 11px;
     letter-spacing: 0.04em;
+    white-space: nowrap;
 }
 
 
@@ -1823,6 +1853,7 @@ button:disabled
     margin: 0;
     color: var(--ink);
     font-size: 12px;
+    text-align: right;
     overflow-wrap: anywhere;
 }
 
@@ -1913,28 +1944,56 @@ button:disabled
 
 .card-relations
 {
-    display: flex;
+    --relation-row-height: 46px;
+    --relation-row-gap: 7px;
+
+    display: grid;
+    max-height: calc((var(--relation-row-height) * 4) + (var(--relation-row-gap) * 3));
     margin-top: auto;
-    flex-direction: column;
-    gap: 10px;
+    align-content: start;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: var(--relation-row-gap);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-color: rgba(121, 91, 59, 0.3) transparent;
+    scrollbar-width: thin;
+}
+
+
+.relation-group
+{
+    display: grid;
+    min-width: 0;
+    min-height: var(--relation-row-height);
+    padding: 7px 9px;
+    border: 1px solid rgba(87, 67, 48, 0.13);
+    border-radius: 3px;
+    background: rgba(255, 252, 244, 0.46);
+    align-items: start;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
 }
 
 
 .relation-group h4
 {
-    margin: 0 0 5px;
+    margin: 0;
     color: var(--ink-faint);
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.12em;
+    line-height: 31px;
+    white-space: nowrap;
 }
 
 
 .relation-list
 {
     display: flex;
+    min-width: 0;
     flex-wrap: wrap;
     gap: 5px;
+    justify-content: flex-end;
 }
 
 
@@ -1949,6 +2008,7 @@ button:disabled
     background: rgba(255, 252, 244, 0.42);
     font-size: 10px;
     align-items: center;
+    justify-self: end;
 }
 
 
@@ -2000,6 +2060,20 @@ button:disabled
     font-size: 11px;
     align-items: center;
     gap: 8px;
+    grid-column: 1 / -1;
+}
+
+
+.card-relations::-webkit-scrollbar
+{
+    width: 5px;
+}
+
+
+.card-relations::-webkit-scrollbar-thumb
+{
+    border-radius: 999px;
+    background: rgba(121, 91, 59, 0.3);
 }
 
 

@@ -773,7 +773,11 @@ function renderFields(fields: CustomField[]): string
     }
 
     return `
-        <dl class="field-list">
+        <dl
+            class="field-list"
+            tabindex="0"
+            aria-label="自定义字段，可滚动查看更多"
+        >
             ${fields
                 .map(
                     (field) => `
@@ -890,7 +894,11 @@ function renderCard(card: Card): string
             ${renderFields(card.custom_fields)}
             ${renderMembers(card)}
 
-            <section class="card-relations" aria-label="关联对象">
+            <section
+                class="card-relations"
+                tabindex="0"
+                aria-label="关联对象，可滚动查看更多"
+            >
                 ${renderRelationGroups(card)}
             </section>
 
