@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.analytics import record_operation
 from app.models import GameWorld
-from app.schemas import WorldCreate, WorldOut
+from app.schemas import WorldCreate, WorldOut, WorldUpdate
 
 
 WORLD_TIER_ORDER = {
@@ -17,6 +17,13 @@ WORLD_TIER_ORDER = {
     "large": 1,
     "immortal": 2,
     "upper": 3
+}
+
+WORLD_TIER_LABELS = {
+    "small": "小世界",
+    "large": "大世界",
+    "immortal": "仙界",
+    "upper": "上层位面"
 }
 
 
@@ -213,6 +220,73 @@ def create_small_world(
                     "field": "世界层级",
                     "before": None,
                     "after": "小世界"
+                }
+            ]
+        }
+    )
+    session.commit()
+    session.refresh(world)
+    return world_to_response(world)
+
+
+def rename_world(
+    session: Session,
+    world_id: UUID,
+    payload: WorldUpdate
+) -> WorldOut:
+    """
+    @brief Rename any existing world while preserving its tier
+
+    @param session Database session
+    @param world_id World identifier
+    @param payload New world name
+
+    @return Updated world
+    """
+
+    world = session.get(GameWorld, world_id)
+    if world is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="世界不存在"
+        )
+
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="世界名称不能为空"
+        )
+    if name == world.name:
+        return world_to_response(world)
+
+    duplicate = session.scalar(
+        select(GameWorld.id).where(
+            GameWorld.tier == world.tier,
+            GameWorld.name == name,
+            GameWorld.id != world.id
+        )
+    )
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"同名{WORLD_TIER_LABELS[world.tier]}已经存在"
+        )
+
+    before_name = world.name
+    world.name = name
+    record_operation(
+        session=session,
+        action="update",
+        entity_type="world",
+        entity_id=world.id,
+        summary=f"世界「{before_name}」更名为「{world.name}」",
+        details={
+            "changes": [
+                {
+                    "field": "世界名称",
+                    "before": before_name,
+                    "after": world.name
                 }
             ]
         }

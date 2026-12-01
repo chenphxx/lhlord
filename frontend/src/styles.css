@@ -1161,6 +1161,15 @@ h4
 }
 
 
+.world-nav-row
+{
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) 30px;
+    gap: 3px;
+}
+
+
 .world-nav-item
 {
     display: flex;
@@ -1175,6 +1184,31 @@ h4
     align-items: center;
     gap: 8px;
     text-align: left;
+}
+
+
+.world-nav-edit
+{
+    display: grid;
+    width: 28px;
+    height: 28px;
+    border: 1px solid rgba(91, 69, 48, 0.18);
+    border-radius: 50%;
+    color: var(--gold-deep);
+    background: rgba(255, 250, 238, 0.48);
+    cursor: pointer;
+    font-family: var(--display);
+    font-size: 11px;
+    place-items: center;
+}
+
+
+.world-nav-edit:hover,
+.world-nav-edit:focus-visible
+{
+    border-color: var(--cinnabar);
+    color: var(--cinnabar-dark);
+    background: #fff9ec;
 }
 
 

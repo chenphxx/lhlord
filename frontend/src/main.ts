@@ -15,7 +15,8 @@ import {
     login as loginRequest,
     recordVisit,
     storeAuthToken,
-    updateCard
+    updateCard,
+    updateWorld
 } from "./api";
 import type {
     Card,
@@ -129,6 +130,7 @@ let worldModalLayer: HTMLDivElement | null = null;
 let worldSaving = false;
 let worldError = "";
 let worldName = "";
+let worldEditingId: string | null = null;
 
 const primaryNavTypeIds = [
     "sect",
@@ -700,17 +702,28 @@ function renderWorldSwitcher(): string
                                 ${group.worlds
                                     .map(
                                         (world) => `
-                                            <button
-                                                class="world-nav-item${world.id === currentWorldId ? " is-active" : ""}"
-                                                type="button"
-                                                role="menuitemradio"
-                                                aria-checked="${world.id === currentWorldId ? "true" : "false"}"
-                                                data-action="select-world"
-                                                data-world-id="${escapeHtml(world.id)}"
-                                            >
-                                                <span class="world-nav-dot" aria-hidden="true"></span>
-                                                <span>${escapeHtml(world.name)}</span>
-                                            </button>
+                                            <div class="world-nav-row" role="none">
+                                                <button
+                                                    class="world-nav-item${world.id === currentWorldId ? " is-active" : ""}"
+                                                    type="button"
+                                                    role="menuitemradio"
+                                                    aria-checked="${world.id === currentWorldId ? "true" : "false"}"
+                                                    data-action="select-world"
+                                                    data-world-id="${escapeHtml(world.id)}"
+                                                >
+                                                    <span class="world-nav-dot" aria-hidden="true"></span>
+                                                    <span>${escapeHtml(world.name)}</span>
+                                                </button>
+                                                <button
+                                                    class="world-nav-edit"
+                                                    type="button"
+                                                    role="menuitem"
+                                                    data-action="rename-world"
+                                                    data-world-id="${escapeHtml(world.id)}"
+                                                    aria-label="修改${escapeHtml(world.name)}名称"
+                                                    title="修改世界名称"
+                                                >改</button>
+                                            </div>
                                         `
                                     )
                                     .join("")}
@@ -2189,6 +2202,10 @@ function renderWorldCreator(): void
         return;
     }
 
+    const editingWorld = worldEditingId
+        ? worlds.find((world) => world.id === worldEditingId) ?? null
+        : null;
+    const isEditing = editingWorld !== null;
     worldModalLayer.innerHTML = `
         <div class="world-dialog-backdrop">
             <section
@@ -2199,20 +2216,24 @@ function renderWorldCreator(): void
             >
                 <header class="world-dialog-header">
                     <div>
-                        <p class="eyebrow">NEW WORLD</p>
-                        <h2 id="world-dialog-title">新建小世界</h2>
+                        <p class="eyebrow">${isEditing ? "EDIT WORLD" : "NEW WORLD"}</p>
+                        <h2 id="world-dialog-title">${isEditing ? "修改世界名称" : "新建小世界"}</h2>
                     </div>
                     <button
                         class="modal-close"
                         type="button"
                         data-world-action="close"
-                        aria-label="关闭新建世界"
+                        aria-label="${isEditing ? "关闭世界编辑" : "关闭新建世界"}"
                         ${worldSaving ? "disabled" : ""}
                     >×</button>
                 </header>
                 <form id="world-creator-form">
                     <div class="world-dialog-body">
-                        <span class="world-tier-stamp">小世界</span>
+                        <span class="world-tier-stamp">${escapeHtml(
+                            isEditing
+                                ? worldTierName(editingWorld.tier)
+                                : "小世界"
+                        )}</span>
                         <label class="form-label">
                             <span>世界名称 <em>必填</em></span>
                             <input
@@ -2225,7 +2246,9 @@ function renderWorldCreator(): void
                             >
                         </label>
                         <p class="world-dialog-note">
-                            新世界中的对象、字段与因缘将与其他世界独立保存
+                            ${isEditing
+                                ? "仅修改世界的显示名称，世界内的对象、字段与因缘保持不变"
+                                : "新世界中的对象、字段与因缘将与其他世界独立保存"}
                         </p>
                         ${worldError
                             ? `<p class="world-dialog-error" role="alert">${escapeHtml(worldError)}</p>`
@@ -2242,7 +2265,9 @@ function renderWorldCreator(): void
                             class="primary-button"
                             type="submit"
                             ${worldSaving ? "disabled" : ""}
-                        >${worldSaving ? "正在开辟……" : "开辟世界"}</button>
+                        >${worldSaving
+                            ? (isEditing ? "正在保存……" : "正在开辟……")
+                            : (isEditing ? "保存名称" : "开辟世界")}</button>
                     </footer>
                 </form>
             </section>
@@ -2266,10 +2291,11 @@ function closeWorldCreator(): void
     }
     worldError = "";
     worldName = "";
+    worldEditingId = null;
 }
 
 
-function openWorldCreator(): void
+function openWorldCreator(world: GameWorld | null = null): void
 {
     if (worldModalLayer)
     {
@@ -2279,7 +2305,8 @@ function openWorldCreator(): void
     setWorldMenuOpen(false);
     worldSaving = false;
     worldError = "";
-    worldName = "";
+    worldEditingId = world?.id ?? null;
+    worldName = world?.name ?? "";
     worldModalLayer = document.createElement("div");
     worldModalLayer.id = "world-modal-layer";
     worldModalLayer.className = "modal-layer";
@@ -2370,7 +2397,7 @@ async function submitWorldCreator(): Promise<void>
     const name = input?.value.trim() ?? "";
     if (!name)
     {
-        worldError = "请填写小世界名称";
+        worldError = "请填写世界名称";
         renderWorldCreator();
         window.requestAnimationFrame(
             () => document.querySelector<HTMLInputElement>("#world-name")?.focus()
@@ -2384,6 +2411,22 @@ async function submitWorldCreator(): Promise<void>
     renderWorldCreator();
     try
     {
+        if (worldEditingId)
+        {
+            const updated = await updateWorld(worldEditingId, name);
+            worlds = worlds.map(
+                (world) => world.id === updated.id
+                    ? updated
+                    : world
+            );
+            worldSaving = false;
+            closeWorldCreator();
+            renderApp();
+            showToast(`世界已更名为「${updated.name}」`, "success");
+            void refreshStats();
+            return;
+        }
+
         const created = await createWorld(name);
         worlds.push(created);
         worldSaving = false;
@@ -4834,6 +4877,16 @@ async function handleAppClick(event: MouseEvent): Promise<void>
     if (action === "create-world")
     {
         openWorldCreator();
+        return;
+    }
+    if (action === "rename-world")
+    {
+        const worldId = actionElement.dataset.worldId;
+        const world = worlds.find((item) => item.id === worldId) ?? null;
+        if (world)
+        {
+            openWorldCreator(world);
+        }
         return;
     }
     if (action === "toggle-other-nav")

@@ -99,14 +99,34 @@ def test_worlds_include_four_tiers_and_allow_new_small_worlds(
     assert created.json()["tier"] == "small"
     assert created.json()["name"] == "云海界"
 
+    renamed = client.patch(
+        f"/api/worlds/{created.json()['id']}",
+        json={"name": "云海新界"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "云海新界"
+    assert renamed.json()["tier"] == "small"
+
     duplicate = client.post(
         "/api/worlds",
         json={
             "tier": "small",
-            "name": "云海界"
+            "name": "云海新界"
         }
     )
     assert duplicate.status_code == 409
+
+    duplicate_rename = client.patch(
+        f"/api/worlds/{created.json()['id']}",
+        json={"name": "青岚小世界"}
+    )
+    assert duplicate_rename.status_code == 409
+
+    blank_name = client.patch(
+        f"/api/worlds/{created.json()['id']}",
+        json={"name": "   "}
+    )
+    assert blank_name.status_code == 422
 
     invalid_tier = client.post(
         "/api/worlds",

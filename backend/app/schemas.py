@@ -30,6 +30,25 @@ class WorldCreate(BaseModel):
         return value.strip()
 
 
+class WorldUpdate(BaseModel):
+    """Payload for renaming an existing world."""
+
+    name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name")
+    @classmethod
+    def strip_world_name(cls, value: str) -> str:
+        """
+        @brief Trim the world name
+
+        @param value Raw world name
+
+        @return Trimmed world name
+        """
+
+        return value.strip()
+
+
 class WorldOut(BaseModel):
     """One persistent world."""
 

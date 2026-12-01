@@ -386,6 +386,21 @@ export async function createWorld(
 }
 
 
+export async function updateWorld(
+    worldId: string,
+    name: string
+): Promise<GameWorld>
+{
+    return request<GameWorld>(
+        `/api/worlds/${encodeURIComponent(worldId)}`,
+        {
+            method: "PATCH",
+            body: JSON.stringify({ name })
+        }
+    );
+}
+
+
 export async function getStats
 (
     operationLimit = 30

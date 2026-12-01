@@ -30,6 +30,7 @@ from app.schemas import (
     CardUpdate,
     WorldCreate,
     WorldOut,
+    WorldUpdate,
     WorldsResponse
 )
 from app.services import (
@@ -40,7 +41,7 @@ from app.services import (
     list_cards,
     update_card
 )
-from app.worlds import create_small_world, list_worlds
+from app.worlds import create_small_world, list_worlds, rename_world
 
 
 router = APIRouter(prefix="/api")
@@ -90,6 +91,28 @@ def create_world(
 
     return create_small_world(
         session=session,
+        payload=payload
+    )
+
+
+@router.patch(
+    "/worlds/{world_id}",
+    response_model=WorldOut
+)
+def update_world(
+    world_id: UUID,
+    payload: WorldUpdate,
+    session: Session = Depends(get_db)
+) -> WorldOut:
+    """
+    @brief Rename an existing world
+
+    @return Updated world
+    """
+
+    return rename_world(
+        session=session,
+        world_id=world_id,
         payload=payload
     )
 
