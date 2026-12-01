@@ -2649,6 +2649,9 @@ function renderEditor(): void
     }
 
     const editor = activeEditor;
+    const editorScrollTop = modalLayer
+        .querySelector<HTMLElement>(".editor-body")
+        ?.scrollTop ?? 0;
     const actionLabel = editor.mode === "create" ? "落卷" : "保存修改";
 
     modalLayer.innerHTML = `
@@ -2789,6 +2792,12 @@ function renderEditor(): void
                 void saveEditor();
             }
         );
+
+    const editorBody = modalLayer.querySelector<HTMLElement>(".editor-body");
+    if (editorBody)
+    {
+        editorBody.scrollTop = editorScrollTop;
+    }
 }
 
 
